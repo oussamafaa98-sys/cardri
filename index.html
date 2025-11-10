@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>car</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    html,body{height:100%;width:100%;background:#000;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#fff}
+    video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+    .top-controls{
+      position:fixed;top:16px;right:16px;display:flex;gap:8px;align-items:center;z-index:30;
+    }
+    .download-btn{
+      background:rgba(0,0,0,0.6);color:#fff;padding:10px 14px;border-radius:8px;text-decoration:none;font-weight:600;border:1px solid rgba(255,255,255,0.06);backdrop-filter:blur(4px);
+      cursor:pointer;
+    }
+    .download-btn[aria-busy="true"]{opacity:.6;cursor:progress}
+    .download-btn:hover,.download-btn:focus{background:rgba(255,255,255,0.95);color:#000;outline:none}
+    .status{
+      position:fixed;right:16px;top:68px;background:rgba(0,0,0,0.45);padding:8px 10px;border-radius:6px;font-size:0.9rem;z-index:30;
+      min-width:200px;text-align:center;
+    }
+    .info{
+      position:fixed;left:16px;bottom:16px;background:rgba(0,0,0,0.45);padding:8px 10px;border-radius:6px;font-size:0.9rem;z-index:20;
+    }
+    .progress-bar{
+      height:8px;background:rgba(255,255,255,0.12);border-radius:6px;overflow:hidden;margin-top:8px;
+    }
+    .progress-bar > span{display:block;height:100%;width:0;background:linear-gradient(90deg,#059669,#047857)}
+    @media (max-width:600px){
+      .top-controls{top:12px;right:12px}
+      .status{right:12px;top:64px;min-width:160px}
+      .download-btn{padding:8px 10px;font-size:.95rem}
+    }
+  </style>
+</head>
+<body>
+  <video id="bgvideo" autoplay loop muted playsinline>
+    <source id="videosource" src="white-toyota-drifting.1920x1080.mp4" type="video/mp4">
+    Ton navigateur ne supporte pas la balise vidéo.
+  </video>
+
+  <div class="top-controls" role="region" aria-label="Contrôles de la vidéo">
+    <button id="download-video" class="download-btn" aria-label="Télécharger la vidéo">Télécharger la vidéo</button>
+  </div>
+
+  <div id="status" class="status" role="status" aria-live="polite" hidden>
+    <div id="status-text">Prêt</div>
+    <div class="progress-bar" aria-hidden="true"><span id="progress-fill"></span></div>
+  </div>
+
+  <div class="info">Lecture en boucle — sourdine activée — appuie sur "D" pour télécharger</div>
+
+  <script>
+    (function () {
+      const downloadBtn = document.getElementById('download-video');
+      const video = document.getElementById('bgvideo');
+      const sourceEl = document.getElementById('videosource');
+      const status = document.getElementById('status');
+      const statusText = document.getElementById('status-text');
+      const progressFill = document.getElementById('progress-fill');
+
+      function showStatus(text, showProgress = false) {
+        status.hidden = false;
+        statusText.textContent = text;
+        progressFill.style.width = showProgress ? '0%' : '0%';
+        if (!showProgress) progressFill.style.opacity = '0';
+        else progressFill.style.opacity = '1';
+      }
+
+      function hideStatus() {
+        status.hidden = true;
+        statusText.textContent = '';
+        progressFill.style.width = '0%';
+      }
+
+      async function downloadViaFetch(url, filename) {
+        downloadBtn.setAttribute('aria-busy', 'true');
+        downloadBtn.disabled = true;
+        showStatus('Téléchargement…', true);
+
+        try {
+          const resp = await fetch(url, {mode: 'cors'});
+          if (!resp.ok) throw new Error('Réponse réseau incorrecte : ' + resp.status);
+
+          const contentLength = resp.headers.get('Content-Length');
+          const total = contentLength ? parseInt(contentLength, 10) : NaN;
+
+          if (!resp.body || !resp.body.getReader) {
+            // Older browsers: fallback to blob()
+            const blob = await resp.blob();
+            const blobUrl = URL.createObjectURL(blob);
+            triggerDownload(blobUrl, filename);
+            URL.revokeObjectURL(blobUrl);
+            showStatus('Téléchargement terminé', false);
+            setTimeout(hideStatus, 1400);
+            return;
+          }
+
+          const reader = resp.body.getReader();
+          const chunks = [];
+          let received = 0;
+          while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            received += value.length;
+            if (!isNaN(total)) {
+              const pct = Math.round((received / total) * 100);
+              progressFill.style.width = pct + '%';
+              statusText.textContent = 'Téléchargement… ' + pct + '%';
+            } else {
+              // animated progress when total unknown
+              const pseudoPct = Math.min(95, Math.round((received / 1000000) % 100));
+              progressFill.style.width = pseudoPct + '%';
+              statusText.textContent = 'Téléchargement…';
+            }
+          }
+          const blob = new Blob(chunks, { type: resp.headers.get('Content-Type') || 'application/octet-stream' });
+          const blobUrl = URL.createObjectURL(blob);
+          triggerDownload(blobUrl, filename);
+          URL.revokeObjectURL(blobUrl);
+          progressFill.style.width = '100%';
+          statusText.textContent = 'Téléchargement terminé';
+          setTimeout(hideStatus, 1400);
+        } catch (err) {
+          console.error('Téléchargement échoué:', err);
+          showStatus('Téléchargement automatique impossible — ouverture dans un nouvel onglet', false);
+          // Fallback: ouvrir la ressource dans un nouvel onglet pour permettre sauvegarde manuelle
+          window.open(url, '_blank', 'noopener');
+          setTimeout(hideStatus, 2000);
+        } finally {
+          downloadBtn.removeAttribute('aria-busy');
+          downloadBtn.disabled = false;
+        }
+      }
+
+      function triggerDownload(url, filename) {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename || url.split('/').pop() || 'video.mp4';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+
+      downloadBtn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        const src = video.currentSrc || sourceEl.getAttribute('src') || sourceEl.src;
+        if (!src) {
+          alert('Aucune source vidéo trouvée.');
+          return;
+        }
+        // Déduire un nom de fichier propre
+        const defaultName = (sourceEl.getAttribute('src') || '').split('/').pop() || 'video.mp4';
+        downloadViaFetch(src, defaultName);
+      });
+
+      // Raccourci clavier 'D' ou 'd' pour télécharger
+      window.addEventListener('keydown', function (ev) {
+        if (ev.key === 'd' || ev.key === 'D') {
+          ev.preventDefault();
+          downloadBtn.click();
+        }
+      });
+
+      // Accessibilité : indiquer que la page est prête
+      window.addEventListener('load', function () {
+        statusText.textContent = 'Prêt';
+        setTimeout(() => { status.hidden = true; }, 800);
+      });
+    })();
+  </script>
+</body>
+</html>
